@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>在线音乐转换器</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            padding: 40px;
+            max-width: 600px;
+            width: 100%;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 3);
+        }
+
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+
+        .upload-area {
+            border: 3px dashed #667eea;
+            border-radius: 15px;
+            padding: 50px 20px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin-bottom: 20px;
+        }
+
+        .upload-area:hover {
+            border-color: #764ba2;
+            background: #f8f9ff;
+        }
+
+        .upload-area p {
+            color: #666;
+            font-size: 18px;
+        }
+
+        .upload-btn {
+            margin-top: 20px;
+            padding: 12px 30px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 25px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .upload-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+
+        .format-select {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+
+        .format-select label {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            padding: 8px 15px;
+            background: #f0f0f0;
+            border-radius: 20px;
+            cursor: pointer;
+        }
+
+        .format-select input:checked + span {
+            color: #667eea;
+            font-weight: bold;
+        }
+
+        .convert-btn {
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            font-size: 18px;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+
+        .convert-btn:hover {
+            transform: translateY(-2px);
+        }
+
+        .convert-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .status {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 10px;
+            display: none;
+        }
+
+        .status.loading {
+            background: #fff3cd;
+            display: block;
+        }
+
+        .status.success {
+            background: #d4edda;
+            display: block;
+        }
+
+        .status.error {
+            background: #f8d7da;
+            display: block;
+        }
+
+        #fileInput {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎵 在线音乐转换器</h1>
+
+        <div class="upload-area" id="uploadArea">
+            <p>点击或拖拽音频文件到这里</p>
+            <p style="font-size: 14px; color: #999; margin-top: 10px;">支持的格式: MP3, WAV, FLAC, AAC, OGG</p>
+            <button class="upload-btn" id="uploadBtn" type="button">选择文件</button>
+        </div>
+        <input type="file" id="fileInput" accept="audio/*">
+
+        <div class="format-select">
+            <label><input type="radio" name="format" value="mp3" checked><span>MP3</span></label>
+            <label><input type="radio" name="format" value="wav"><span>WAV</span></label>
+            <label><input type="radio" name="format" value="flac"><span>FLAC</span></label>
+            <label><input type="radio" name="format" value="aac"><span>AAC</span></label>
+            <label><input type="radio" name="format" value="ogg"><span>OGG</span></label>
+        </div>
+
+        <button class="convert-btn" id="convertBtn" disabled>转换为目标格式</button>
+
+        <div class="status" id="status"></div>
+    </div>
+
+    <script type="module">
+        import { FFmpeg } from 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/ffmpeg.js';
+        import { fetchFile } from 'https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.10/dist/esm/util.js';
+
+        const status = document.getElementById('status');
+        const uploadArea = document.getElementById('uploadArea');
+        const fileInput = document.getElementById('fileInput');
+        const convertBtn = document.getElementById('convertBtn');
+        const uploadBtn = document.getElementById('uploadBtn');
+
+        let selectedFile = null;
+        let ffmpeg = new FFmpeg();
+
+        async function loadFFmpeg() {
+            status.className = 'status loading';
+            status.textContent = '正在加载 FFmpeg，请稍候...';
+
+            try {
+                ffmpeg.on('log', ({ message }) => { console.log(message); });
+                ffmpeg.on('progress', ({ progress }) => {
+                    const percent = Math.round(progress * 100);
+                    status.textContent = `转换中... ${percent}%`;
+                });
+
+                await ffmpeg.load({
+                    coreURL: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.js',
+                    wasmURL: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.wasm'
+                });
+
+                status.className = 'status success';
+                status.textContent = '✅ FFmpeg 加载成功！请上传音频文件';
+            } catch (error) {
+                status.className = 'status error';
+                status.textContent = '❌ FFmpeg 加载失败: ' + error.message;
+                console.error(error);
+            }
+        }
+
+        function bindUploadBtn() {
+            const btn = document.getElementById('uploadBtn');
+            if (btn) {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    fileInput.click();
+                };
+            }
+        }
+
+        uploadArea.addEventListener('click', (e) => {
+            if (e.target.tagName !== 'BUTTON') {
+                fileInput.click();
+            }
+        });
+
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.style.background = '#f8f9ff';
+        });
+
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.style.background = '';
+        });
+
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.style.background = '';
+            const file = e.dataTransfer.files[0];
+            if (file) handleFileSelect(file);
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) handleFileSelect(file);
+        });
+
+        function handleFileSelect(file) {
+            selectedFile = file;
+            convertBtn.disabled = false;
+            status.className = 'status success';
+            status.textContent = `已选择: ${file.name}`;
+            uploadArea.style.borderColor = '#28a745';
+            uploadArea.style.background = '#d4edda';
+            uploadArea.innerHTML = `
+                <p style="color: #28a745; font-weight: bold;">✅ 已选择文件</p>
+                <p style="font-size: 16px; color: #333; margin-top: 10px;">${file.name}</p>
+                <p style="font-size: 14px; color: #666; margin-top: 5px;">大小: ${(file.size / 1024 / 1024).toFixed(2)} MB</p>
+                <button class="upload-btn" id="uploadBtn" type="button">重新选择</button>
+            `;
+            bindUploadBtn();
+        }
+
+        convertBtn.addEventListener('click', async () => {
+            if (!selectedFile || !ffmpeg) return;
+
+            const targetFormat = document.querySelector('input[name="format"]:checked').value;
+            const inputFileName = selectedFile.name;
+            const outputFileName = inputFileName.replace(/\.[^/.]+$/, '') + '.' + targetFormat;
+
+            status.className = 'status loading';
+            status.textContent = '开始转换...';
+            convertBtn.disabled = true;
+
+            try {
+                await ffmpeg.writeFile('input', await fetchFile(selectedFile));
+                const losslessFormats = ['flac', 'wav'];
+                const args = ['-i', 'input'];
+
+                if (!losslessFormats.includes(targetFormat)) args.push('-ab', '320k');
+                args.push('output.' + targetFormat);
+
+                await ffmpeg.exec(args);
+                const data = await ffmpeg.readFile('output.' + targetFormat);
+
+                const blob = new Blob([data.buffer], { type: 'audio/' + targetFormat });
+                const downloadUrl = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = downloadUrl;
+                a.download = outputFileName;
+                a.click();
+
+                URL.revokeObjectURL(downloadUrl);
+                status.className = 'status success';
+                status.textContent = '✅ 转换成功！文件已开始下载';
+
+                await ffmpeg.deleteFile('input');
+                await ffmpeg.deleteFile('output.' + targetFormat);
+
+            } catch (error) {
+                status.className = 'status error';
+                status.textContent = '❌ 转换失败: ' + error.message;
+                console.error(error);
+            }
+
+            convertBtn.disabled = false;
+        });
+
+        bindUploadBtn();
+        loadFFmpeg();
+    </script>
+</body>
+</html>
